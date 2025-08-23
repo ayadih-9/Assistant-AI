@@ -6,22 +6,33 @@ from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 from typing import TypedDict, Literal
 import uuid
 from IPython.display import Image, display
-
 from datetime import datetime
 from trustcall import create_extractor
 from typing import Optional
 from pydantic import BaseModel, Field
-
 from langchain_core.runnables import RunnableConfig
 from langchain_core.messages import merge_message_runs, HumanMessage, SystemMessage
-
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import StateGraph, MessagesState, END, START
 from langgraph.store.base import BaseStore
 from langgraph.store.memory import InMemoryStore
-
 from langchain_openai import ChatOpenAI
 
+
+def _set_env(var: str):
+    # Check if the variable is set in the OS environment
+    env_value = os.environ.get(var)
+    if not env_value:
+        # If not set, prompt the user for input
+        env_value = getpass.getpass(f"{var}: ")
+    
+    # Set the environment variable for the current process
+    os.environ[var] = env_value
+
+_set_env("LANGSMITH_API_KEY")
+os.environ["LANGSMITH_TRACING"] = "true"
+os.environ["LANGSMITH_PROJECT"] = "langchain-academy"
+_set_env("OPENAI_API_KEY")
 
 class UpdateMemory(TypedDict):
     """ Decision on what memory type to update """
@@ -362,3 +373,5 @@ def route_message(state: MessagesState, config: RunnableConfig, store: BaseStore
             return "update_instructions"
         else:
             raise ValueError
+        
+
