@@ -48,40 +48,52 @@ store = InMemoryStore()
 user_id = getpass.getuser() + "_" + str(uuid.uuid4())
 thread_id = user_id  # Use user_id as thread_id for simplicity
 
-# Session state for chat and logs
+# Session state for chat
 chat_history = []
-todo_logs = []
-config = {"configurable": {"thread_id": "1", "user_id": "Rayen"}}
 
-def chat_interface(user_input, chat_history_state, todo_logs_state):
-    # Prepare state and config
-    state = {"messages": chat_history_state + [HumanMessage(content=user_input)]}
+def chat_interface(user_input, chat_history_state):
+    # Add user message to history
+    chat_history_state.append({"role": "user", "content": user_input})
+
+    # Prepare state and config for the graph
+    state = {
+        "messages": [
+            HumanMessage(content=msg["content"])
+            for msg in chat_history_state
+            if msg["role"] == "user" or msg["role"] == "ai"
+        ]
+    }
     config = RunnableConfig(configurable={"user_id": user_id, "thread_id": thread_id})
 
     # Run the graph for the conversation
     graph_result = graph.invoke(state, config)
-    # Extract messages from the graph result
     new_messages = graph_result["messages"]
 
-    # Find ToDo update logs in the graph result
-    for msg in new_messages[len(chat_history_state):]:
-        if isinstance(msg, dict) and msg.get("role") == "tool" and "todo" in msg.get("content", "").lower():
-            todo_logs_state.append(msg["content"])
+    # Only add AI messages (not tool messages) to history
+    for msg in new_messages[len([m for m in chat_history_state if m["role"] == "user"]):]:
+        # Accept only AIMessage or dicts with role "assistant"
+        if hasattr(msg, "type") and msg.type == "ai":
+            chat_history_state.append({"role": "ai", "content": msg.content})
+        elif hasattr(msg, "role") and msg.role == "assistant":
+            chat_history_state.append({"role": "ai", "content": msg.content})
+        elif isinstance(msg, dict) and msg.get("role") == "assistant":
+            chat_history_state.append({"role": "ai", "content": msg["content"]})
+        # Ignore tool messages and others
 
-    # Update chat history
-    chat_history_state.extend(new_messages[len(chat_history_state):])
+    # Prepare chat display for Gradio Chatbot: (user, ai) pairs
+    formatted_chat = []
+    user_buffer = None
+    for entry in chat_history_state:
+        if entry["role"] == "user":
+            user_buffer = entry["content"]
+        elif entry["role"] == "ai":
+            formatted_chat.append([user_buffer if user_buffer else "", entry["content"]])
+            user_buffer = None
+    # If last message is user and no AI response, show it alone
+    if user_buffer is not None:
+        formatted_chat.append([user_buffer, ""])
 
-    # Prepare chat display
-    chat_display = []
-    for msg in chat_history_state:
-        if hasattr(msg, "content"):
-            chat_display.append(("AI", msg.content))
-        elif isinstance(msg, dict) and "content" in msg:
-            chat_display.append(("Tool", msg["content"]))
-        else:
-            chat_display.append(("User", str(msg)))
-
-    return chat_display, todo_logs_state, chat_history_state, todo_logs_state
+    return formatted_chat, chat_history_state
 
 with gr.Blocks() as demo:
     gr.Markdown("# mAIstro Chatbot")
@@ -90,27 +102,20 @@ with gr.Blocks() as demo:
             chatbot = gr.Chatbot(label="Chat", height=400)
             user_input = gr.Textbox(label="Type your message", scale=1)
             send_btn = gr.Button("Send")
-        with gr.Column(scale=1):
-            todo_log_panel = gr.Markdown("### ToDo Update Logs")
-            todo_logs_box = gr.Textbox(label="ToDo Logs", lines=15, interactive=False)
 
-    # State variables
+    # State variable
     chat_history_state = gr.State([])
-    todo_logs_state = gr.State([])
 
-    def update_ui(user_input, chat_history_state, todo_logs_state):
-        chat_display, todo_logs, new_chat_history, new_todo_logs = chat_interface(
-            user_input, chat_history_state, todo_logs_state
+    def update_ui(user_input, chat_history_state):
+        formatted_chat, new_chat_history = chat_interface(
+            user_input, chat_history_state
         )
-        # Format chat for gr.Chatbot
-        formatted_chat = [[role, content] for role, content in chat_display]
-        formatted_logs = "\n\n".join(todo_logs)
-        return formatted_chat, formatted_logs, new_chat_history, new_todo_logs
+        return formatted_chat, new_chat_history
 
     send_btn.click(
         update_ui,
-        inputs=[user_input, chat_history_state, todo_logs_state],
-        outputs=[chatbot, todo_logs_box, chat_history_state, todo_logs_state],
+        inputs=[user_input, chat_history_state],
+        outputs=[chatbot, chat_history_state],
     )
 
 if __name__ == "__main__":
